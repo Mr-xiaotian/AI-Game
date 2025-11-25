@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>Gemini 球球大作战</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #f0f0f0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #333;
+            pointer-events: none;
+            background: rgba(255, 255, 255, 0.7);
+            padding: 10px 20px;
+            border-radius: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 { margin: 0; font-size: 24px; }
+        p { margin: 5px 0 0; font-size: 16px; }
+        #gameOver {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 40px;
+            text-align: center;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            font-size: 18px;
+            cursor: pointer;
+            border-radius: 5px;
+            margin-top: 20px;
+        }
+        button:hover { background: #45a049; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui">
+    <h1>分数: <span id="scoreVal">0</span></h1>
+    <p>控制: 鼠标移动 | 目标: 吃掉比你小的球</p>
+</div>
+
+<div id="gameOver">
+    <h1 id="resultTitle">游戏结束</h1>
+    <p>最终分数: <span id="finalScore">0</span></p>
+    <button onclick="restartGame()">再玩一次</button>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // 游戏配置
+    let width, height;
+    const mapSize = 4000; // 地图大小
+    let gameRunning = true;
+    let score = 0;
+    
+    // 实体容器
+    let foods = [];
+    let enemies = [];
+    
+    // 玩家对象
+    const player = {
+        x: mapSize / 2,
+        y: mapSize / 2,
+        radius: 20,
+        color: '#3498db',
+        speed: 4
+    };
+
+    // 鼠标位置
+    let mouseX = 0;
+    let mouseY = 0;
+
+    // 工具函数：随机颜色
+    function randomColor() {
+        const colors = ['#e74c3c', '#f1c40f', '#9b59b6', '#2ecc71', '#1abc9c', '#e67e22'];
+        return colors[Math.floor(Math.random() * colors.length)];
+    }
+
+    // 工具函数：随机位置
+    function randomPos() {
+        return Math.floor(Math.random() * mapSize);
+    }
+
+    // 初始化画布
+    function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // 监听鼠标
+    window.addEventListener('mousemove', (e) => {
+        mouseX = e.clientX;
+        mouseY = e.clientY;
+    });
+
+    // 生成食物
+    function spawnFood(count) {
+        for (let i = 0; i < count; i++) {
+            foods.push({
+                x: randomPos(),
+                y: randomPos(),
+                radius: 5 + Math.random() * 5,
+                color: randomColor()
+            });
+        }
+    }
+
+    // 生成敌人
+    function spawnEnemies(count) {
+        for (let i = 0; i < count; i++) {
+            let r = 15 + Math.random() * 40; // 随机大小
+            enemies.push({
+                x: randomPos(),
+                y: randomPos(),
+                radius: r,
+                color: randomColor(),
+                vx: Math.random() * 4 - 2,
+                vy: Math.random() * 4 - 2,
+                speed: 3
+            });
+        }
+    }
+
+    // 初始化游戏
+    function init() {
+        player.x = mapSize / 2;
+        player.y = mapSize / 2;
+        player.radius = 20;
+        score = 0;
+        foods = [];
+        enemies = [];
+        gameRunning = true;
+        document.getElementById('gameOver').style.display = 'none';
+        spawnFood(300);
+        spawnEnemies(30);
+        loop();
+    }
+
+    // 游戏主循环
+    function loop() {
+        if (!gameRunning) return;
+        
+        update();
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    function update() {
+        // 1. 玩家移动 (朝向鼠标)
+        // 计算相对于屏幕中心的角度
+        const dx = mouseX - width / 2;
+        const dy = mouseY - height / 2;
+        const distance = Math.sqrt(dx*dx + dy*dy);
+        
+        if (distance > 0) {
+            // 速度随体积变大而减慢
+            const currentSpeed = Math.max(1, player.speed - (player.radius / 100)); 
+            player.x += (dx / distance) * currentSpeed;
+            player.y += (dy / distance) * currentSpeed;
+        }
+
+        // 边界限制
+        player.x = Math.max(player.radius, Math.min(mapSize - player.radius, player.x));
+        player.y = Math.max(player.radius, Math.min(mapSize - player.radius, player.y));
+
+        // 2. 敌人逻辑 (AI 升级版：感知与决策)
+        enemies.forEach(enemy => {
+            // --- 决策层 ---
+            
+            // 计算与玩家的距离和方向
+            const dx = player.x - enemy.x;
+            const dy = player.y - enemy.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            // 设定 AI 的感知半径 (500像素内它能看到你)
+            const detectionRange = 500; 
+            
+            // AI 的移动速度 (体积越大越慢，保持物理真实感)
+            const currentSpeed = Math.max(1.5, 3 - (enemy.radius / 100));
+
+            if (dist < detectionRange) {
+                // 归一化向量 (获取纯粹的方向)
+                const tx = dx / dist;
+                const ty = dy / dist;
+
+                if (enemy.radius > player.radius * 1.1) {
+                    // 😈 捕食模式：它比你大，它会追你
+                    // 直接将速度矢量指向玩家
+                    enemy.vx = tx * currentSpeed;
+                    enemy.vy = ty * currentSpeed;
+                } else if (player.radius > enemy.radius * 1.1) {
+                    // 😱 逃跑模式：你比它大，它会反向逃跑
+                    // 将速度矢量背向玩家
+                    enemy.vx = -tx * currentSpeed;
+                    enemy.vy = -ty * currentSpeed;
+                } else {
+                    // 体积差不多，互不侵犯，保持当前趋势或随机微调
+                    if (Math.random() < 0.05) {
+                       enemy.vx += (Math.random() - 0.5);
+                       enemy.vy += (Math.random() - 0.5);
+                    }
+                }
+            } else {
+                // 😴 游荡模式：看不见玩家时，随机改变方向
+                // 降低改变频率 (0.02)，让运动更平滑
+                if (Math.random() < 0.02) {
+                    const angle = Math.random() * Math.PI * 2;
+                    enemy.vx = Math.cos(angle) * currentSpeed;
+                    enemy.vy = Math.sin(angle) * currentSpeed;
+                }
+            }
+
+            // --- 物理层 ---
+
+            // 应用速度
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+
+            // 智能边界处理 (不仅仅是反弹，而是被墙挡住)
+            if (enemy.x < enemy.radius) {
+                enemy.x = enemy.radius;
+                enemy.vx = Math.abs(enemy.vx); // 撞左墙，向右弹
+            } else if (enemy.x > mapSize - enemy.radius) {
+                enemy.x = mapSize - enemy.radius;
+                enemy.vx = -Math.abs(enemy.vx); // 撞右墙，向左弹
+            }
+
+            if (enemy.y < enemy.radius) {
+                enemy.y = enemy.radius;
+                enemy.vy = Math.abs(enemy.vy);
+            } else if (enemy.y > mapSize - enemy.radius) {
+                enemy.y = mapSize - enemy.radius;
+                enemy.vy = -Math.abs(enemy.vy);
+            }
+        });
+
+        // 3. 碰撞检测：吃食物
+        for (let i = foods.length - 1; i >= 0; i--) {
+            const f = foods[i];
+            const dist = Math.hypot(player.x - f.x, player.y - f.y);
+            
+            if (dist < player.radius) {
+                // 面积增加公式
+                const newArea = Math.PI * player.radius * player.radius + Math.PI * f.radius * f.radius;
+                player.radius = Math.sqrt(newArea / Math.PI);
+                score += 10;
+                foods.splice(i, 1);
+                // 补充食物
+                spawnFood(1);
+            }
+        }
+
+        // 4. 碰撞检测：玩家与敌人
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            const dist = Math.hypot(player.x - e.x, player.y - e.y);
+
+            if (dist < player.radius + e.radius) {
+                if (player.radius > e.radius * 1.1) { // 必须大 10% 才能吃
+                    // 吃掉敌人
+                    const newArea = Math.PI * player.radius * player.radius + Math.PI * e.radius * e.radius;
+                    player.radius = Math.sqrt(newArea / Math.PI);
+                    score += 100;
+                    enemies.splice(i, 1);
+                    spawnEnemies(1); // 补充敌人
+                } else if (e.radius > player.radius * 1.1) {
+                    // 被吃掉
+                    gameOver();
+                }
+            }
+        }
+
+        document.getElementById('scoreVal').innerText = Math.floor(score);
+    }
+
+    function draw() {
+        // 清空画布
+        ctx.fillStyle = '#f0f0f0';
+        ctx.fillRect(0, 0, width, height);
+
+        // --- 摄像机视角核心逻辑 ---
+        // 我们不移动画布，而是平移坐标系，让玩家始终在屏幕中心
+        ctx.save();
+        ctx.translate(width / 2 - player.x, height / 2 - player.y);
+
+        // 绘制边界
+        ctx.strokeStyle = '#ccc';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(0, 0, mapSize, mapSize);
+
+        // 绘制网格背景 (装饰)
+        ctx.beginPath();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#e0e0e0';
+        for (let x = 0; x < mapSize; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, mapSize); }
+        for (let y = 0; y < mapSize; y += 50) { ctx.moveTo(0, y); ctx.lineTo(mapSize, y); }
+        ctx.stroke();
+
+        // 绘制食物
+        foods.forEach(f => drawCircle(f.x, f.y, f.radius, f.color));
+
+        // 绘制敌人
+        enemies.forEach(e => {
+            drawCircle(e.x, e.y, e.radius, e.color);
+            // 敌人名字
+            ctx.fillStyle = 'white';
+            ctx.font = '12px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('AI', e.x, e.y + 4);
+        });
+
+        // 绘制玩家
+        drawCircle(player.x, player.y, player.radius, player.color);
+        // 玩家名字
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('YOU', player.x, player.y + 5);
+
+        ctx.restore();
+    }
+
+    function drawCircle(x, y, r, color) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    function gameOver() {
+        gameRunning = false;
+        document.getElementById('finalScore').innerText = Math.floor(score);
+        document.getElementById('gameOver').style.display = 'block';
+    }
+
+    function restartGame() {
+        init();
+    }
+
+    // 启动
+    init();
+</script>
+
+</body>
+</html>
