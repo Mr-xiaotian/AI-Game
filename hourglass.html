@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>M5CoreS3 物理沙堆模拟 (Sandpile)</title>
+    <style>
+      body {
+        background-color: #1a1a1a;
+        color: #eee;
+        font-family: "Segoe UI", sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        margin: 0;
+      }
+      canvas {
+        background-color: #000;
+        border: 4px solid #444;
+        image-rendering: pixelated; /* 关键：保持体素颗粒感 */
+        width: 320px;
+        height: 240px;
+        box-shadow: 0 0 20px rgba(0, 0, 0, 0.6);
+      }
+      .controls {
+        margin-top: 15px;
+        width: 320px;
+        text-align: center;
+      }
+      button {
+        padding: 8px 16px;
+        font-size: 14px;
+        cursor: pointer;
+        background: #e6c07b;
+        border: none;
+        color: #000;
+        font-weight: bold;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>CoreS3 物理沙堆模拟</h2>
+    <canvas id="screen" width="320" height="240"></canvas>
+
+    <div class="controls">
+      <button onclick="resetSand()">🔄 重置 / 重新开始</button>
+      <p style="font-size: 12px; color: #888">观察底部沙丘的自然形成过程</p>
+    </div>
+
+    <script>
+      const canvas = document.getElementById("screen");
+      const ctx = canvas.getContext("2d");
+
+      // --- 参数配置 ---
+      const WIDTH = 320;
+      const HEIGHT = 240;
+      const CX = WIDTH / 2;
+      const CY = HEIGHT / 2;
+      const SAND_COLOR = "#E6C07B";
+      const BG_COLOR = "#222";
+
+      // 沙漏总沙量 (模拟像素总数)
+      const TOTAL_SAND = 15000;
+      let topSandPixels = TOTAL_SAND; // 上面剩余的沙子
+      let bottomSandGrid = new Array(WIDTH).fill(0); // 下方的沙堆高度图 (一维数组)
+
+      // 容器边界定义 (Y坐标)
+      const NECK_Y = CY;
+      const TOP_Y = 20;
+      const BOTTOM_Y = 220;
+      const MAX_W = 100; // 容器半宽
+
+      let isRunning = true;
+
+      // 计算上半部分容器的宽度限制 (倒三角)
+      // y 从 TOP_Y 到 NECK_Y
+      function getTopContainerWidth(y) {
+        if (y > NECK_Y) return 0;
+        let progress = (NECK_Y - y) / (NECK_Y - TOP_Y); // 0(at neck) ~ 1(at top)
+        return progress * MAX_W;
+      }
+
+      // 计算下半部分容器的宽度限制 (正三角/梯形)
+      // y 从 NECK_Y 到 BOTTOM_Y
+      function getBottomContainerWidth(y) {
+        let h = BOTTOM_Y - NECK_Y;
+        let dy = y - NECK_Y;
+        // 简单的线性变宽: 颈部宽4 -> 底部宽MAX_W
+        let progress = dy / h;
+        return 4 + progress * (MAX_W - 4);
+      }
+
+      function resetSand() {
+        topSandPixels = TOTAL_SAND;
+        bottomSandGrid.fill(0);
+        isRunning = true;
+      }
+
+      // --- 物理核心: 沙堆自动机 (Cellular Automata) ---
+      function updatePhysics() {
+        if (topSandPixels <= 0) {
+          isRunning = false;
+          return;
+        }
+
+        // 1. 掉落 (Flow)
+        // 每一帧掉落 N 个像素
+        let flowRate = 8;
+        if (topSandPixels < flowRate) flowRate = topSandPixels;
+
+        topSandPixels -= flowRate;
+
+        // 沙子掉到中间的位置 (CX)
+        // 在数组中，CX 对应下标 160
+        // 我们不仅加在 160，而是加在 159-161 一个小范围内，模拟散落
+        for (let k = 0; k < flowRate; k++) {
+          let idx = Math.floor(CX + (Math.random() * 4 - 2));
+          bottomSandGrid[idx]++;
+        }
+
+        // 2. 坍塌/滑落 (Topple)
+        // 模拟重力和摩擦力：如果一个柱子比旁边的柱子高太多，沙子就会滑下去
+        // 重复几次让滑落更顺滑
+        for (let iter = 0; iter < 4; iter++) {
+          // 从中心向左扫描
+          for (let x = CX; x > CX - MAX_W; x--) {
+            topple(x, x - 1);
+          }
+          // 从中心向右扫描
+          for (let x = CX; x < CX + MAX_W; x++) {
+            topple(x, x + 1);
+          }
+        }
+
+        // 3. 容器壁限制 (Constraint)
+        // 沙子不能超出玻璃瓶的物理范围
+        for (let x = 0; x < WIDTH; x++) {
+          // 当前柱子沙子的高度
+          let sandH = bottomSandGrid[x];
+          if (sandH > 0) {
+            let sandTopY = BOTTOM_Y - sandH;
+            // 计算该 x 坐标下，容器壁的 Y 坐标是多少?
+            // 这是一个几何反算。
+            // 简单点：如果 x 超出了底部的最大宽度，强制为 0
+            // 或者：限制最大高度。
+
+            // 计算当前 x 距离中心的距离
+            let dist = Math.abs(x - CX);
+            // 容器壁方程: dist = 4 + (y - CY)/h * (MAX_W-4)
+            // 反解 y:
+            // (dist - 4) / (MAX_W - 4) = (y - CY) / 100
+            // y = CY + ((dist - 4) / (MAX_W - 4)) * 100
+            // 这是容器壁的"地板"还是"天花板"?
+            // 下半部分的容器壁是侧面的限制。
+
+            // 简化处理：如果 x 超出了底部的最大半宽，沙子消失(或堆不起来)
+            // 但这里我们简单点，只做中间沙堆，假设容器够大。
+            // 唯一要限制的是沙子不能比颈部还高
+            if (sandTopY < NECK_Y) {
+              bottomSandGrid[x] = BOTTOM_Y - NECK_Y;
+            }
+          }
+        }
+      }
+
+      function topple(from, to) {
+        // 安息角规则：如果高度差大于 2，就滑落一个像素
+        const REPOSE = 2;
+        if (bottomSandGrid[from] > bottomSandGrid[to] + REPOSE) {
+          bottomSandGrid[from]--;
+          bottomSandGrid[to]++;
+        }
+      }
+
+      function draw() {
+        // 清背景
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // --- 1. 画玻璃容器 (轮廓) ---
+        ctx.strokeStyle = "#666";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        // 上半部 (倒三角)
+        ctx.moveTo(CX - MAX_W, TOP_Y);
+        ctx.lineTo(CX, CY);
+        ctx.lineTo(CX + MAX_W, TOP_Y);
+        // 下半部 (正梯形/三角)
+        ctx.moveTo(CX - MAX_W, BOTTOM_Y);
+        ctx.lineTo(CX, CY);
+        ctx.lineTo(CX + MAX_W, BOTTOM_Y);
+        ctx.stroke();
+
+        ctx.fillStyle = SAND_COLOR;
+
+        // --- 2. 画上半部分沙子 (几何模拟) ---
+        // 这是一个倒三角形，随着沙子减少，液面(Top Y)下降
+        if (topSandPixels > 0) {
+          let ratio = topSandPixels / TOTAL_SAND; // 0 ~ 1
+          // 高度跟体积(面积)开方成正比
+          let h = (CY - TOP_Y) * Math.sqrt(ratio);
+
+          let currentY = CY - h;
+          let currentW = MAX_W * Math.sqrt(ratio);
+
+          ctx.beginPath();
+          ctx.moveTo(CX - currentW, currentY);
+          ctx.lineTo(CX + currentW, currentY);
+          ctx.lineTo(CX, CY);
+          ctx.fill();
+        }
+
+        // --- 3. 画掉落的沙线 ---
+        if (topSandPixels > 0) {
+          ctx.fillStyle = "#FFF8D0"; // 亮一点的流沙
+          // 画断断续续的线模拟颗粒
+          for (
+            let y = CY;
+            y < BOTTOM_Y - bottomSandGrid[Math.floor(CX)];
+            y += 4
+          ) {
+            if (Math.random() > 0.2) {
+              ctx.fillRect(CX - 1, y, 2, 3);
+            }
+          }
+        }
+
+        // --- 4. 画下半部分沙堆 (体素/像素柱渲染) ---
+        // 遍历数组，画竖线
+        ctx.fillStyle = SAND_COLOR;
+        for (let x = 0; x < WIDTH; x++) {
+          let h = bottomSandGrid[x];
+          if (h > 0) {
+            // 简单的颜色抖动，增加颗粒质感
+            // ctx.fillStyle = (x % 2 === 0) ? '#E6C07B' : '#D6B06B';
+
+            // 从底部向上画 h 高度
+            ctx.fillRect(x, BOTTOM_Y - h, 1, h);
+
+            // 也可以只画顶层的一点点造成噪点，这里直接画实心柱最稳
+          }
+        }
+
+        // 文字
+        ctx.fillStyle = "white";
+        ctx.font = "14px monospace";
+        let pct = 100 - Math.floor((topSandPixels / TOTAL_SAND) * 100);
+        ctx.fillText(`Progress: ${pct}%`, 10, 20);
+      }
+
+      function loop() {
+        if (isRunning) {
+          updatePhysics();
+        }
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      loop();
+    </script>
+  </body>
+</html>
